@@ -1,6 +1,12 @@
 const $ = (id) => document.getElementById(id);
 const logOutput = $("logOutput");
 const runtimeBadge = $("runtimeBadge");
+// 长时间解码(大文件切成海量二维码分片)会逐片打一行进度日志，未加上限时
+// logOutput.textContent 会无限增长，且每次 log() 都要重建整个文本节点，
+// 总开销随行数呈平方级增长，界面会明显卡顿甚至像内存泄漏。用定长环形缓冲
+// 只保留最近 LOG_MAX_LINES 行，把单次 log() 开销限制在常数级。
+const LOG_MAX_LINES = 2000;
+let logLines = [];
 const WINDOWS_WORKERS = "6";
 const LINUX_WORKERS = "4";
 const DEFAULT_MEMORY_GB = "6";
@@ -230,9 +236,12 @@ function toolTitle(toolId) {
 }
 
 function log(message) {
-  const current = logOutput.textContent === "等待操作..." ? "" : `${logOutput.textContent}\n`;
   const now = new Date().toLocaleTimeString();
-  logOutput.textContent = `${current}[${now}] ${message}`;
+  logLines.push(`[${now}] ${message}`);
+  if (logLines.length > LOG_MAX_LINES) {
+    logLines.splice(0, logLines.length - LOG_MAX_LINES);
+  }
+  logOutput.textContent = logLines.join("\n");
   logOutput.scrollTop = logOutput.scrollHeight;
 }
 
@@ -1043,6 +1052,7 @@ async function boot() {
     }
   });
   $("clearLog").addEventListener("click", () => {
+    logLines = [];
     logOutput.textContent = "等待操作...";
     resetProgress();
   });

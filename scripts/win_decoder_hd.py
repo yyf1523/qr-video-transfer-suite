@@ -342,10 +342,23 @@ def decode_progress_counts(db: dict[tuple[int, str], FileRecord]) -> tuple[int, 
     return done, total
 
 
+# A large transfer can be split into tens of thousands of QR chunks, and this
+# is called once per accepted chunk. Printing every single call floods stdout
+# (and, through it, the GUI log panels) far faster than anyone can read; throttle
+# to at most one line per interval, except the final 100% line which always prints.
+PROGRESS_EMIT_MIN_INTERVAL = 0.3
+_last_progress_emit_ts = 0.0
+
+
 def emit_decode_progress(db: dict[tuple[int, str], FileRecord], detail: str = "") -> None:
+    global _last_progress_emit_ts
     done, total = decode_progress_counts(db)
     if total <= 0:
         return
+    now = time.monotonic()
+    if done < total and now - _last_progress_emit_ts < PROGRESS_EMIT_MIN_INTERVAL:
+        return
+    _last_progress_emit_ts = now
     percent = done * 100 / total
     suffix = f" {detail}" if detail else ""
     print(f"[PROGRESS] decode {done}/{total} chunks {percent:.1f}%{suffix}", flush=True)
@@ -1175,6 +1188,18 @@ def save_state(
                 "fec_shards": fec_meta,
             }
         )
+
+    # Callers that just want to flush freshly-seeded files (e.g. the startup
+    # save before load_decode_checkpoint() has even run) call this with no
+    # checkpoint. Without preserving the on-disk value here, that save would
+    # wipe the previously recorded video-frame checkpoint before it's ever
+    # read, forcing every resume to rescan the whole video from frame 0.
+    if checkpoint is None:
+        try:
+            existing = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+            checkpoint = existing.get("checkpoint")
+        except (OSError, TypeError, json.JSONDecodeError):
+            checkpoint = None
 
     meta = {
         "updated_at": datetime.now().isoformat(timespec="seconds"),

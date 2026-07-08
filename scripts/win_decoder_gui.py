@@ -27,6 +27,11 @@ import win_decoder_hd as decoder_core
 ROOT_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 DECODER_SCRIPT = ROOT_DIR / "scripts" / "win_decoder_hd.py"
 
+# 大文件会被切成海量二维码分片，解码时每收到一片就打一行日志，长时间运行会让
+# Text 控件里的行数无限增长，插入/滚动开销随之上升，界面明显变卡。这里限制
+# 只保留最近这么多行，超出的从顶部裁掉。
+LOG_MAX_LINES = 2000
+
 
 class QueueWriter:
     def __init__(self, log_queue: queue.Queue[str | None]) -> None:
@@ -317,6 +322,9 @@ class DecoderGui:
 
     def _log(self, text: str) -> None:
         self.log_text.insert(tk.END, text)
+        line_count = int(self.log_text.index("end-1c").split(".")[0])
+        if line_count > LOG_MAX_LINES:
+            self.log_text.delete("1.0", f"{line_count - LOG_MAX_LINES}.0")
         self.log_text.see(tk.END)
 
     def _poll_log_queue(self) -> None:
